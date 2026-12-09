@@ -57,7 +57,9 @@ for iInputs = 1:nargin
         parts{end+1} = sprintf('<img src="%s/%s" alt="%s">',...
             figFolder,figName,escapeHtml(label)); %#ok<AGROW>
     else
-        output = evalc('disp(varargin{iInputs})');
+        % Suppress MATLAB's generated display markup before HTML-escaping
+        % user data, so table headers do not show literal <strong> tags.
+        output = char(formattedDisplayText(varargin{iInputs},'SuppressMarkup',true));
         parts{end+1} = ['<pre>',escapeHtml(output),'</pre>']; %#ok<AGROW>
     end
 end

@@ -1,11 +1,16 @@
-function summary = validateMidLifeAPOE(repoPath)
+function [summary,reportFile] = validateMidLifeAPOE(repoPath,reportFolder)
 % Validate the complete external analysis and compare against MATLAB.
 %
 % addpath('tests');
 % summary = validateMidLifeAPOE('/path/to/MidLifeAPOE_ObjectMST');
 %
-% Requires its saved mdlF.mat and plotting dependency barwitherr. No files
-% are written to the external repository; figures are hidden and closed.
+% Requires its saved mdlF.mat and plotting dependency barwitherr. Reports
+% are written to a temporary folder by default; figures are hidden and
+% closed. Supply reportFolder to keep the report in a chosen location.
+
+if nargin < 2
+    reportFolder = tempname;
+end
 
 toolboxRoot = fileparts(fileparts(mfilename('fullpath')));
 oldPath = path;
@@ -15,7 +20,8 @@ cleanup = onCleanup(@()restoreState(oldPath,oldFolder,oldVisibility));
 addpath(toolboxRoot,'-begin');
 cd(repoPath);
 set(groot,'DefaultFigureVisible','off');
-[m0,m1,m2] = runAll_mdlF();
+[m0,m1,m2,reportFile] = runAll_mdlF(false,reportFolder);
+assert(isfile(reportFile),'The analysis report was not generated.');
 models = {m0;m1;m2};
 model = {'mdlF0';'mdlF1';'mdlF2'};
 contrastCount = zeros(3,1);

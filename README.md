@@ -124,10 +124,10 @@ An optional integration check runs the complete MidLifeAPOE analysis, including 
 
 ```matlab
 addpath('tests');
-summary = validateMidLifeAPOE('/path/to/MidLifeAPOE_ObjectMST');
+[summary, reportFile] = validateMidLifeAPOE('/path/to/MidLifeAPOE_ObjectMST');
 ```
 
-This requires that project's saved `mdlF.mat` and its `barwitherr` plotting dependency. It does not write files to the external project.
+This requires that project's saved `mdlF.mat` and its `barwitherr` plotting dependency. A combined analysis report is generated in a temporary folder, with its path returned in `reportFile`; no files are written to the external project by default. Supply a second argument to choose another report folder.
 
 ## Correctness fixes (December 2026)
 
