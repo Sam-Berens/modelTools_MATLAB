@@ -97,6 +97,16 @@ function [anovaHs,condXs,linXs] = getTreatWeights(coefName,factorStruct)
 %     default example model.
 %   - The function supports only binary coding for factors with more than
 %     two levels.
+%   - Each non-intercept main-effect coefficient must belong to exactly
+%     one factor. Models must include an intercept and the main effects
+%     for every interaction component.
+%   - Binary-coded factors are averaged with equal weight across levels
+%     when they are not part of the effect being tested. Other continuous
+%     predictors are evaluated at their .centre values, in model units.
+%   - Use getLinEsts(mdl, linXs), or the second output of
+%     getCondEsts(mdl, condXs, linXs), to compute continuous estimates.
+%     Do not replace all template NaNs with a single value when other
+%     continuous predictors enter interactions; rebuild those products.
 % 
 %% Check the inputs
 if nargin == 0
@@ -147,7 +157,28 @@ elseif nargin > 2
 end
 
 %% Check the validity of the factorStuct input
+coefName = cellstr(coefName(:));
+xTermStruct = getXtermStruct(coefName);
+simpleIdx = find(cellfun(@numel,xTermStruct)==1);
+interceptIdx = find(strcmp(coefName,'(Intercept)'));
+if numel(interceptIdx) ~= 1
+    error('modelTools:MissingIntercept',...
+        'Treatment-coded models must include an (Intercept) coefficient.');
+end
+if ~isstruct(factorStruct) || isempty(factorStruct) || ...
+        ~all(isfield(factorStruct,{'name','coding','coefs'}))
+    error('modelTools:InvalidFactorStructure',...
+        'Supply a nonempty factor structure with name, coding and coefs fields.');
+end
 for iFS = 1:numel(factorStruct)
+    name = factorStruct(iFS).name;
+    if isstring(name) && isscalar(name)
+        name = char(name);
+    end
+    if ~ischar(name) || ~isrow(name) || isempty(name)
+        error('modelTools:InvalidFactorNames','Factor names must be nonempty text scalars.');
+    end
+    factorStruct(iFS).name = name;
     if ~(strcmpi(factorStruct(iFS).coding,'bin') || ...
             strcmpi(factorStruct(iFS).coding,'lin'))
         error('Unrecognised coding for factor %i.',iFS);
@@ -157,10 +188,36 @@ for iFS = 1:numel(factorStruct)
         error(['This function only supports binary coding for factors ',...
             'with more than 2 levels.']);
     end
-    if strcmpi(factorStruct(iFS).coding,'lin') && ...
-            ~isfield(factorStruct(iFS),'centre')
-        error('Mean values must be specified for linearly coded factors.');
+    if strcmpi(factorStruct(iFS).coding,'lin')
+        if ~isfield(factorStruct,'centre') || ...
+                ~isnumeric(factorStruct(iFS).centre) || ...
+                ~isreal(factorStruct(iFS).centre) || ...
+                ~isscalar(factorStruct(iFS).centre) || ...
+                ~isfinite(factorStruct(iFS).centre)
+            error('modelTools:InvalidCentre',...
+                'A finite scalar centre is required for each linear factor.');
+        end
     end
+    coefs = factorStruct(iFS).coefs;
+    if ~isnumeric(coefs) || ~isreal(coefs) || isempty(coefs) || ...
+            ~isvector(coefs) || any(~ismember(coefs,simpleIdx)) || ...
+            any(coefs == interceptIdx)
+        error('modelTools:InvalidFactorCoefficients',...
+            'Factor coefficients must index non-interaction predictor columns.');
+    end
+    factorStruct(iFS).coefs = reshape(coefs,1,[]);
+end
+factorNames = {factorStruct.name};
+linearNames = factorNames(strcmpi({factorStruct.coding},'lin'));
+if numel(unique(factorNames)) ~= numel(factorNames) || ...
+        ~all(cellfun(@isvarname,linearNames))
+    error('modelTools:InvalidFactorNames',...
+        'Factor names must be unique, and linear factor names must be valid MATLAB field names.');
+end
+factorCoefs = [factorStruct.coefs];
+if ~isequal(sort(factorCoefs(:)),setdiff(simpleIdx(:),interceptIdx))
+    error('modelTools:InvalidFactorCoefficients',...
+        'Assign each non-intercept main-effect coefficient to exactly one factor.');
 end
 
 %% Set some important variables
@@ -172,9 +229,6 @@ f = numel(factorStruct);
 
 % Number of levels per factor
 l = cellfun(@(v)numel(v)+1,{factorStruct.coefs});
-
-% Get the xTermStruct (the structure of the interactions)
-xTermStruct = getXtermStruct(coefName);
 
 %% Construct a matrix (Xidx) that enumerates all possible conditions ...
 % ... and specifies the level of each factor within each condition.
@@ -193,9 +247,8 @@ X = getX(factorStruct,k,xTermStruct,Xidx);
 % number of conditions encoded across the rows of X.
 G_main = getG_main(factorStruct,X);
 
-%%
-%getHs(factorStruct,)
-linFacs = find(strcmp({factorStruct.coding},'lin'));
+%% Construct main-effect and interaction hypotheses
+linFacs = find(strcmpi({factorStruct.coding},'lin'));
 iH = 0;
 Hname = cell((2^f)-1,1);
 Hmat = cell((2^f)-1,1);
@@ -223,17 +276,23 @@ for iCol = 1:f % Looping through the cols of Pascal's triangle
                 gg = crossGs(gg,G_main{t(iT)});
             end
         end
-        %% Figure out which coefficients need to be scaled
+        %% Evaluate other continuous predictors at their specified centres
         facsToScale = linFacs(~ismember(linFacs,t));
-        [coefsToScale,centres] = getCoefsToScale(...
-            coefName,factorStruct,facsToScale);
-        %% Scale columns of the design matrix (SX) according to the above
         SX = X;
-        if ~isempty(coefsToScale)
-            SX(:,coefsToScale) = SX(:,coefsToScale).*centres;
+        for iFac = reshape(facsToScale,1,[])
+            SX(:,factorStruct(iFac).coefs) = factorStruct(iFac).centre;
         end
+        % Rebuild interactions after changing the main effects. Scaling
+        % columns of the 0/1 grid instead evaluates predictors at centre/2
+        % and cannot correctly handle products of continuous covariates.
+        SX = addXterms(SX(:,simpleIdx),xTermStruct);
         %% Compute the final contrast and add it to the list
         H = gg*SX;
+        % Suppress cancellation error separately for each coefficient.
+        % Without this, a decimal centre can create tiny nonzero entries
+        % for effects that are absent from the model.
+        tolerance = size(gg,2)*eps*(abs(gg)*abs(SX));
+        H(abs(H)<=tolerance) = 0;
         if sum(H.^2,'all') > 0
             iH = iH + 1;
             H = H ./ min(nonzeros(abs(H)),[],'all'); % Scale the contrast
@@ -247,14 +306,14 @@ end
 sel = cellfun(@(v)~isempty(v),Hmat);
 Hname = Hname(sel);
 Hmat = Hmat(sel);
-anovaHs = cell2table(Hmat,'VariableNames',{'H'},'RowNames',Hname);
+% Keep H as a cell variable even when all contrasts have the same size.
+anovaHs = table(Hmat,'VariableNames',{'H'},'RowNames',Hname);
 
 %% Construct tables of condition weights
-% First, trim X to remove rows that have zeros for each linear predictor
-% and remove all columns that correspond to interactions (we will add these
-% back in later).
+% Keep one row per binary-coded condition. The linear predictors will be
+% replaced with their centres, and interactions rebuilt from main effects.
 rowsToSel = all(Xidx(:,linFacs)==1,2);
-X = X(rowsToSel,cellfun(@(v)numel(v)==1,xTermStruct)');
+X = X(rowsToSel,:);
 
 % Get the names for each weighting vector
 Xnames = cellfun(@(c1,c2)...
@@ -263,6 +322,9 @@ Xnames = cellfun(@(c1,c2)...
     num2cell(Xidx),'UniformOutput',false);
 Xnames = Xnames(rowsToSel,~ismember((1:f),linFacs));
 Xnames = cellstr(join(string(Xnames),':',2));
+if isempty(setdiff(1:f,linFacs))
+    Xnames = {'Overall'};
+end
 
 % Replace all the ones in each column of X corresponding to a linear
 % predictor with the centre for that predictor.
@@ -272,13 +334,12 @@ for iLinFac = 1:numel(linFacs)
     X(:,iCol) = centre;
 end
 
-% Now we prepare a new set of conditions weights that have complex values
-% in the place of each linear predictor. These values can be replaced with
-% values of the continuous predictor to give continuous model estimates.
+% Prepare templates with complex markers in place of each linear predictor.
 % Complex values are used here as they obey standard rules of arithmetic
 % and so can be used to compute interaction terms. However, we later
 % replace these complex values with nans (after the interactions have been
-% calculated).
+% calculated). For actual estimates use getLinEsts, which rebuilds the
+% interaction weights correctly for each requested predictor value.
 linXs = cell(numel(linFacs),1);
 for iLinFac = 1:numel(linFacs)
     iCol = factorStruct(linFacs(iLinFac)).coefs;
@@ -287,18 +348,21 @@ for iLinFac = 1:numel(linFacs)
 end
 
 % Add the interactions back in
-X = addXterms(X,xTermStruct);
+X = addXterms(X(:,simpleIdx),xTermStruct);
 for iLinFac = 1:numel(linFacs)
-    linXs{iLinFac} = addXterms(linXs{iLinFac},xTermStruct);
+    linXs{iLinFac} = addXterms(linXs{iLinFac}(:,simpleIdx),xTermStruct);
 end
 
 % Add the weights to a table
-condXs = cell2table(num2cell(X,2),...
+condXs = table(X,...
     'VariableNames',{'X'},'RowNames',Xnames);
 for iLinFac = 1:numel(linFacs)
     % Convert the complex values to nans
-    linXs{iLinFac}(linXs{iLinFac}==1i) = NaN;
-    linXs{iLinFac} = cell2table(num2cell(linXs{iLinFac},2),...
+    % Products with other continuous centres may be arbitrary imaginary
+    % values, not just 1i.
+    linXs{iLinFac}(imag(linXs{iLinFac})~=0) = NaN;
+    linXs{iLinFac} = real(linXs{iLinFac});
+    linXs{iLinFac} = table(linXs{iLinFac},...
         'VariableNames',{'X'},'RowNames',Xnames);
 end
 linXs = cell2struct(linXs,{factorStruct(linFacs).name}',1);
@@ -371,8 +435,10 @@ function [X] = getX(factorStruct,k,xTermStruct,Xidx)
 % 
 f = numel(factorStruct);
 m = size(Xidx,1); % Provisionally, the number of conditions
-X = nan(m,k);
-X(:,1) = 1;
+X = zeros(m,k);
+simpleIdx = find(cellfun(@numel,xTermStruct)==1);
+interceptIdx = setdiff(simpleIdx,[factorStruct.coefs]);
+X(:,interceptIdx) = 1;
 for iX = 1:size(X,1)
     for iFac = 1:f
         level = Xidx(iX,iFac);
@@ -388,7 +454,7 @@ for iX = 1:size(X,1)
         end
     end
 end
-X = addXterms(X,xTermStruct);
+X = addXterms(X(:,simpleIdx),xTermStruct);
 return
 
 function [G_main] = getG_main(factorStruct,X)
@@ -438,53 +504,6 @@ for iFac = 1:f
     end
     G_main{iFac} = G_current;
 end
-return
-
-function [coefsToScale,means] = getCoefsToScale(...
-    coefName,factorStruct,facsToScale)
-% getCoefsToScale
-% Determine coefficients and means for scaling linear predictors.
-% Sam Berens (s.berens@sussex.ac.uk)
-% 05/04/2025
-% 
-% [coefsToScale, means] = getCoefsToScale(coefName, factorStruct,
-% facsToScale) identifies the coefficients corresponding to linearly coded
-% factors that require scaling and retrieves their associated centre
-% values.
-% 
-% INPUTS:
-%   coefName     - A cell array of strings representing coefficient names.
-%   factorStruct - A structure array defining the factors, including their 
-%                  coefficient indices and centre (mean) values.
-%   facsToScale  - Indices of the factors (within factorStruct) for which 
-%                  scaling is needed.
-% 
-% OUTPUTS:
-%   coefsToScale - A row vector of indices corresponding to the 
-%                  coefficients that need to be scaled.
-%   means        - A row vector of centre values corresponding to these 
-%                  coefficients.
-% 
-% NOTE:
-%   This function uses string matching to determine which coefficients to
-%   scale and sorts the resulting indices in ascending order.
-% 
-simpleCoeffsToScale = [factorStruct(facsToScale).coefs]; % Simple FX only
-if ~isempty(simpleCoeffsToScale)
-    simpleMeans = [factorStruct(facsToScale).centre]; % Same size as above
-else
-    simpleMeans = [];
-end
-coefsToScale = [];
-means = [];
-for ii = 1:numel(simpleCoeffsToScale)
-    terms = find(contains(coefName,coefName(simpleCoeffsToScale(ii))));
-    coefsToScale = [coefsToScale;terms]; %#ok<AGROW>
-    means = [means;ones(size(terms)).*simpleMeans(ii)]; %#ok<AGROW>
-end
-[~,iSort] = sort(coefsToScale);
-coefsToScale = coefsToScale(iSort)'; % Make a row vector
-means = means(iSort)'; % Make a row vector
 return
 
 function [C] = crossGs(A,B)

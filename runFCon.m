@@ -37,9 +37,32 @@ function [pValue,fStat,df1,df2,rowSign] = runFCon(H,glme)
 % 
 b = glme.Coefficients.Estimate;
 C = glme.CoefficientCovariance;
-df1 = rank(H);
+validateattributes(H,{'numeric'},{'2d','real','finite','nonempty'},mfilename,'H');
+if size(H,2) ~= numel(b)
+    error('modelTools:InvalidContrastSize',...
+        'Each contrast must have one column per model coefficient.');
+end
+% Work in an orthonormal basis for the row space of H. Redundant rows
+% describe the same hypothesis and must not make its covariance singular.
+[~,S,V] = svd(H,'econ');
+s = diag(S);
+df1 = sum(s > max(size(H))*eps(max(s)));
+if df1 == 0
+    error('modelTools:ZeroContrast','A contrast must have nonzero rank.');
+end
+R = V(:,1:df1)';
 df2 = glme.DFE;
-fStat = (H*b)'*(inv(H*C*H'))*(H*b) / df1;
-pValue = 1-fcdf(fStat,df1,df2);
+estimate = R*b;
+covariance = R*C*R';
+covariance = (covariance+covariance')/2;
+[L,notPositiveDefinite] = chol(covariance,'lower');
+if notPositiveDefinite
+    error('modelTools:NonEstimableContrast',...
+        'The contrast covariance must be positive definite on its row space.');
+end
+z = L\estimate;
+fStat = sum(z.^2)/df1;
+% Subtracting the lower-tail CDF from 1 rounds small p-values to zero.
+pValue = fcdf(fStat,df1,df2,'upper');
 rowSign = sign(H*b);
 return

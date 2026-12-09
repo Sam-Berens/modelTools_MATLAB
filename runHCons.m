@@ -37,23 +37,27 @@ function [conTable] = runHCons(mdl,conTable)
 %   - For contrasts with one degree of freedom, the test statistic is 
 %     converted to a t-value.
 % 
-conName = conTable.Row;
-testType = cell(size(conName));
-testStat = nan(size(conName));
-pValue = nan(size(conName));
-Hs = conTable.Variables;
-if size(Hs,2) > 1
+if ~istable(conTable) || width(conTable) ~= 1
     error(['The conTable input must have a single variable ',...
         'corresponding to the desired contrasts.']);
 end
-for iCon = 1:numel(conName)
+nCons = height(conTable);
+testType = cell(nCons,1);
+testStat = nan(nCons,1);
+pValue = nan(nCons,1);
+Hs = conTable{:,1};
+if isnumeric(Hs)
+    Hs = num2cell(Hs,2);
+end
+for iCon = 1:nCons
     [pValue(iCon,1),fStat,df1,df2,rowSign] = ...
         runFCon(Hs{iCon},mdl);
     if df1 == 1
-        testType{iCon,1} = sprintf('t(%i)',df2);
-        testStat(iCon,1) = sqrt(fStat) * rowSign;
+        testType{iCon,1} = sprintf('t(%g)',df2);
+        firstRow = find(any(Hs{iCon}~=0,2),1);
+        testStat(iCon,1) = sqrt(fStat) * rowSign(firstRow);
     else
-        testType{iCon,1} = sprintf('F(%i,%i)',df1,df2);
+        testType{iCon,1} = sprintf('F(%g,%g)',df1,df2);
         testStat(iCon,1) = fStat;
     end
 end

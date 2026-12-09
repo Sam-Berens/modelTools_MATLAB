@@ -23,12 +23,24 @@ function [xTermStruct] = getXtermStruct(coefName)
 %   coefName = {'(Intercept)', 'A', 'B', 'A:B'};
 %   xTermStruct = getXtermStruct(coefName);
 % 
-isXterm = cellfun(@(s)contains(s,':'),coefName);
+coefName = cellstr(coefName);
+if numel(unique(coefName)) ~= numel(coefName)
+    error('modelTools:DuplicateCoefficientNames',...
+        'Coefficient names must be unique.');
+end
+isXterm = contains(coefName,':');
+simpleIdx = find(~isXterm);
 xTermStruct = cell(size(isXterm));
 for iInter = 1:1:numel(xTermStruct)
     if isXterm(iInter)
-        [~,xTermStruct{iInter}] = ...
+        [found,idx] = ...
             ismember(split(coefName{iInter},':'),coefName(~isXterm));
+        if ~all(found)
+            error('modelTools:MissingMainEffect',...
+                'Every component of interaction "%s" must have a main effect.',...
+                coefName{iInter});
+        end
+        xTermStruct{iInter} = reshape(simpleIdx(idx),[],1);
     else
         xTermStruct{iInter} = iInter;
     end

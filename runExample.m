@@ -1,4 +1,4 @@
-function [] = runExample()
+function reportFile = runExample()
 % runExample.m
 % Execute an example analysis pipeline using the included function.
 % Sam Berens (s.berens@sussex.ac.uk)
@@ -15,8 +15,8 @@ function [] = runExample()
 %        getTreatWeights.
 %     3. Applies hypothesis contrasts via runHCons and computes condition 
 %        estimates with getCondEsts.
-%     4. Plots the average effect of a linear predictor (Complexity) over a
-%        specified domain.
+%     4. Plots a linear predictor (Complexity) over its observed range for
+%        one binary-coded condition.
 %     5. Produces an HTML report summarising all the results using 
 %        reportResults.
 %
@@ -24,7 +24,8 @@ function [] = runExample()
 %   None.
 %
 % OUTPUT:
-%   None. The function displays a figure and generates an HTML report.
+%   reportFile - Optional path to the generated HTML report. Request an
+%                output to run without opening a browser.
 %
 % USAGE EXAMPLE:
 %   runExample();
@@ -42,16 +43,18 @@ coefName = mdl.CoefficientNames';
 %% Get the ANOVA contrast vectors and condition weights
 [anovaHs,condXs,linXs] = getTreatWeights(coefName,factorStruct);
 
-%% Run ANOVA contrasts and get the condition estimates
+%% Run ANOVA contrasts and get binary and continuous condition estimates
 anovaHs = runHCons(mdl,anovaHs);
-condEsts = getCondEsts(mdl,condXs);
+[condEsts,linEsts] = getCondEsts(mdl,condXs,linXs);
 
-%% Plot the average effect of Complexity as a linear predictor
-domain = (-4:0.1:4)';
-X = repmat(mean(linXs.Complexity(2:2:end,:).X(:,1:6),1),numel(domain),1);
-X(isnan(X)) = domain;
-in = num2cell(X,1);
-[~,est,low,upp] = getXEUL(mdl,in{:});
+%% Plot Complexity across its observed range for one binary condition
+curve = linEsts.Complexity;
+condition = 'Session0:Treatment0:Trialtype1';
+curve = curve(strcmp(curve.condition,condition),:);
+domain = curve.value;
+est = curve.est;
+low = curve.Ci95(:,1);
+upp = curve.Ci95(:,2);
 
 Complexity = figure;
 plot(domain,est,'DisplayName','est');
@@ -61,10 +64,15 @@ plot(domain,upp,'DisplayName','upp');
 legend;
 xlabel('Complexity');
 ylabel('y');
+title(condition);
 hold off;
 
 %% Report the results
-reportResults(mdl,anovaHs,condEsts,Complexity);
+if nargout == 0
+    reportResults(mdl,anovaHs,condEsts,Complexity);
+else
+    reportFile = reportResults(mdl,anovaHs,condEsts,Complexity);
+end
 return
 
 function [mdl,factorStruct] = getModel()
@@ -90,12 +98,12 @@ Session = categorical(Session);
 ActiveDrug = randi([0,1],n,1);
 Complex = randi([0,1],n,1);
 Complexity = nan(size(Complex));
-for iD = 1:size(Complex)
+for iD = 1:numel(Complex)
     if Complex(iD)
         Complexity(iD) = randn(1,1);
     end
 end
-nanzscore = @(v) (v-nanmean(v))./nanstd(v);
+nanzscore = @(v) (v-mean(v,'omitnan'))./std(v,'omitnan');
 Complexity = nanzscore(Complexity);
 Complexity(isnan(Complexity)) = 0;
 y = randn(n,1);

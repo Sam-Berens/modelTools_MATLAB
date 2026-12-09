@@ -44,16 +44,21 @@ coefName = mdl.CoefficientNames';
 numSimple = sum(cellfun(@(s)~contains(s,':'),coefName));
 
 %% Check the inputs
-if (dIn < d) && (dIn ~= numSimple)
-    error(['You must provide either all the model terms ',...
+if dIn ~= d && dIn ~= numSimple
+    error('modelTools:InvalidPredictorCount',...
+        ['You must provide either all the model terms ',...
         'or only the simple effects.']);
+end
+for ii = 1:dIn
+    validateattributes(varargin{ii},{'numeric','logical'},...
+        {'vector','real','finite','nonempty'},mfilename,sprintf('X%i',ii));
 end
 
 %% Start filling up X
 n = max(cellfun(@(v)numel(v),varargin));
 X = zeros(n,dIn);
 for ii = 1:dIn
-    if numel(varargin{ii}) == 1
+    if isscalar(varargin{ii})
         X(:,ii) = varargin{ii};
     else
         if numel(varargin{ii}) == n
@@ -73,15 +78,19 @@ b = mdl.Coefficients.Estimate;
 C = mdl.CoefficientCovariance;
 df = mdl.DFE;
 est = X*b;
-Ci95 = sqrt(diag(X*C*X'))*[tinv(0.025,df),tinv(0.975,df)] + est;
+% Only the diagonal is needed; avoid allocating an n-by-n covariance.
+variance = sum((X*C).*X,2);
+Ci95 = sqrt(max(variance,0))*[tinv(0.025,df),tinv(0.975,df)] + est;
 
-if isprop(mdl,'Link')
+if isprop(mdl,'Link') || (isstruct(mdl) && isfield(mdl,'Link'))
     invLink = @(l) mdl.Link.Inverse(l);
 else
     invLink = @(l) l;
 end
 est = invLink(est);
 Ci95 = invLink(Ci95);
+% Reciprocal and other decreasing inverse links reverse the endpoints.
+Ci95 = sort(Ci95,2);
 
 %% Reshape the outputs
 est = reshape(est,[n,1]);
