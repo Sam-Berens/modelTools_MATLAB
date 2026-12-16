@@ -120,15 +120,6 @@ assertSuccess(results);
 
 The tests cover contrast construction, multilevel factors, nonzero continuous centres, interacting continuous predictors, coefficient ordering, redundant hypotheses, small p-values, confidence limits, automatic continuous estimates, and report output. Numerical results are checked against MATLAB's `coefTest` and `predict`.
 
-An optional integration check runs the complete MidLifeAPOE analysis, including its plots, and compares all contrasts and condition/continuous estimates with MATLAB:
-
-```matlab
-addpath('tests');
-[summary, reportFile] = validateMidLifeAPOE('/path/to/MidLifeAPOE_ObjectMST');
-```
-
-This requires that project's saved `mdlF.mat` and its `barwitherr` plotting dependency. A combined analysis report is generated in a temporary folder, with its path returned in `reportFile`; no files are written to the external project by default. Supply a second argument to choose another report folder.
-
 ## Correctness fixes (December 2026)
 
 - Fixed empty `anovaHs` tables introduced by commit `aa83020` (22 January 2026). `getTreatWeights` passed a full-width matrix with uncomputed interaction columns to `addXterms`, which preserved those columns. The resulting `NaN` contrasts were silently dropped. Interactions are now explicitly rebuilt from main effects.
